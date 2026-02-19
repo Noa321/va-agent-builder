@@ -37,12 +37,13 @@ export default function Home() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [showPreview, setShowPreview] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const uploadedFiles = e.target.files;
-    if (!uploadedFiles) return;
+  const processFiles = async (fileList: File[]) => {
+    setUploadingCount(fileList.length);
 
-    for (const file of Array.from(uploadedFiles)) {
+    for (const file of fileList) {
       const ext = file.name.split('.').pop()?.toLowerCase();
 
       if (ext === 'json') {
@@ -61,7 +62,13 @@ export default function Home() {
 
         try {
           const res = await fetch('/api/parse', { method: 'POST', body: formData });
+          if (!res.ok) {
+            throw new Error(`Server returned ${res.status}`);
+          }
           const data = await res.json();
+          if (data.error) {
+            throw new Error(data.error);
+          }
           if (data.text) {
             setFiles(prev => [...prev, {
               id: crypto.randomUUID(),
@@ -71,8 +78,9 @@ export default function Home() {
               role: 'script',
             }]);
           }
-        } catch {
-          setError(`Failed to parse ${file.name}`);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Unknown error';
+          setError(`Failed to parse ${file.name}: ${msg}`);
         }
       } else if (ext === 'txt' || ext === 'md') {
         const text = await file.text();
@@ -83,9 +91,41 @@ export default function Home() {
           content: text,
           role: 'script',
         }]);
+      } else {
+        setError(`Unsupported file type: ${file.name}. Use PDF, JSON, or TXT files.`);
       }
     }
+    setUploadingCount(0);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const uploadedFiles = e.target.files;
+    if (!uploadedFiles) return;
+    await processFiles(Array.from(uploadedFiles));
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    if (droppedFiles.length > 0) {
+      await processFiles(droppedFiles);
+    }
   };
 
   const addTextInput = () => {
@@ -208,8 +248,15 @@ export default function Home() {
 
             {/* Upload area */}
             <div
-              className="border-2 border-dashed border-gray-700 rounded-2xl p-12 text-center hover:border-violet-500 transition-colors cursor-pointer"
+              className={`border-2 border-dashed rounded-2xl p-12 text-center transition-colors cursor-pointer ${
+                isDragging
+                  ? 'border-violet-400 bg-violet-900/20'
+                  : 'border-gray-700 hover:border-violet-500'
+              }`}
               onClick={() => fileInputRef.current?.click()}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
             >
               <input
                 ref={fileInputRef}
@@ -219,9 +266,23 @@ export default function Home() {
                 multiple
                 onChange={handleFileUpload}
               />
-              <Upload className="w-12 h-12 text-gray-500 mx-auto mb-4" />
-              <p className="text-lg text-gray-300 mb-1">Drop files here or click to upload</p>
-              <p className="text-sm text-gray-500">PDF scripts, JSON templates, or text files</p>
+              {uploadingCount > 0 ? (
+                <>
+                  <Loader2 className="w-12 h-12 text-violet-400 mx-auto mb-4 animate-spin" />
+                  <p className="text-lg text-violet-300 mb-1">Processing {uploadingCount} file(s)...</p>
+                </>
+              ) : isDragging ? (
+                <>
+                  <Upload className="w-12 h-12 text-violet-400 mx-auto mb-4" />
+                  <p className="text-lg text-violet-300 mb-1">Drop files to upload</p>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-12 h-12 text-gray-500 mx-auto mb-4" />
+                  <p className="text-lg text-gray-300 mb-1">Drop files here or click to upload</p>
+                  <p className="text-sm text-gray-500">PDF scripts, JSON templates, or text files</p>
+                </>
+              )}
             </div>
 
             {/* Text paste area */}
