@@ -52,7 +52,10 @@ export async function POST(req: NextRequest) {
     // Parse and validate the JSON
     const agent = JSON.parse(agentJson);
 
-    return NextResponse.json({ agent });
+    // Validate and repair the Retell JSON structure
+    const repairedAgent = validateAndRepairRetellJson(agent);
+
+    return NextResponse.json({ agent: repairedAgent });
   } catch (error: unknown) {
     console.error('Generation error:', error);
     const message = error instanceof Error ? error.message : 'Generation failed';
@@ -175,6 +178,123 @@ async function generateWithOpenAI(apiKey: string, systemPrompt: string, userProm
   const text = data.choices[0]?.message?.content || '';
 
   return extractJson(text);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function validateAndRepairRetellJson(agent: any): any {
+  // Ensure conversationFlow exists
+  if (!agent.conversationFlow) {
+    throw new Error('Generated JSON is missing conversationFlow object');
+  }
+
+  const flow = agent.conversationFlow;
+
+  // Ensure nodes array exists and is non-empty
+  if (!Array.isArray(flow.nodes) || flow.nodes.length === 0) {
+    throw new Error('Generated JSON has no nodes in conversationFlow');
+  }
+
+  // CRITICAL FIX 1: Ensure first node ID starts with "start-node-"
+  const firstNode = flow.nodes[0];
+  if (!firstNode.id || !firstNode.id.startsWith('start-node-')) {
+    const oldId = firstNode.id;
+    firstNode.id = `start-node-${Date.now()}`;
+    // Update any edges pointing to the old ID
+    for (const node of flow.nodes) {
+      if (node.edges) {
+        for (const edge of node.edges) {
+          if (edge.destination_node_id === oldId) {
+            edge.destination_node_id = firstNode.id;
+          }
+        }
+      }
+    }
+  }
+
+  // CRITICAL FIX 2: Ensure start_node_id matches first node's ID
+  flow.start_node_id = firstNode.id;
+
+  // CRITICAL FIX 3: Ensure start_speaker is at flow level, not on nodes
+  flow.start_speaker = 'agent';
+  for (const node of flow.nodes) {
+    delete node.start_speaker;
+  }
+
+  // FIX 4: Ensure required conversationFlow fields exist
+  if (!flow.conversation_flow_id && flow.conversation_flow_id !== '') {
+    flow.conversation_flow_id = '';
+  }
+  if (flow.version === undefined) flow.version = 1;
+  if (!flow.model_choice) {
+    flow.model_choice = { type: 'cascading', model: 'gpt-4o', high_priority: false };
+  }
+  if (flow.model_temperature === undefined) flow.model_temperature = 0;
+  if (flow.tool_call_strict_mode === undefined) flow.tool_call_strict_mode = false;
+  if (!Array.isArray(flow.knowledge_base_ids)) flow.knowledge_base_ids = [];
+  if (!flow.kb_config) flow.kb_config = { top_k: 3, filter_score: 0.6 };
+  if (flow.is_published === undefined) flow.is_published = false;
+  if (flow.flex_mode === undefined) flow.flex_mode = false;
+  if (!Array.isArray(flow.tools)) flow.tools = [];
+  if (!Array.isArray(flow.components)) flow.components = [];
+
+  // FIX 5: Ensure required top-level agent fields exist
+  if (!agent.agent_id && agent.agent_id !== '') agent.agent_id = '';
+  if (!agent.channel) agent.channel = 'voice';
+  if (!agent.response_engine) {
+    agent.response_engine = {
+      type: 'conversation-flow',
+      version: 1,
+      conversation_flow_id: ''
+    };
+  }
+  if (agent.version === undefined) agent.version = 1;
+  if (agent.is_published === undefined) agent.is_published = false;
+  if (!agent.voice_temperature) agent.voice_temperature = 1.3;
+  if (!agent.voice_speed) agent.voice_speed = 1;
+  if (!agent.volume) agent.volume = 1;
+  if (!agent.max_call_duration_ms) agent.max_call_duration_ms = 3600000;
+  if (agent.interruption_sensitivity === undefined) agent.interruption_sensitivity = 1;
+  if (!agent.responsiveness) agent.responsiveness = 0.8;
+  if (agent.normalize_for_speech === undefined) agent.normalize_for_speech = true;
+  if (!agent.stt_mode) agent.stt_mode = 'accurate';
+  if (!agent.data_storage_setting) agent.data_storage_setting = 'everything';
+
+  // FIX 6: Validate all edge destination_node_ids reference existing nodes
+  const nodeIds = new Set(flow.nodes.map((n: { id: string }) => n.id));
+  for (const node of flow.nodes) {
+    if (node.edges) {
+      for (const edge of node.edges) {
+        if (edge.destination_node_id && !nodeIds.has(edge.destination_node_id)) {
+          console.warn(`Edge ${edge.id} points to non-existent node ${edge.destination_node_id} — removing edge`);
+          edge._invalid = true;
+        }
+      }
+      // Remove invalid edges
+      node.edges = node.edges.filter((e: { _invalid?: boolean }) => !e._invalid);
+    }
+  }
+
+  // FIX 7: Ensure at least one end node exists
+  const hasEndNode = flow.nodes.some((n: { type: string }) => n.type === 'end');
+  if (!hasEndNode) {
+    const endNodeId = `node-end-${Date.now()}`;
+    flow.nodes.push({
+      name: 'End Call',
+      id: endNodeId,
+      type: 'end',
+      display_position: { x: 0, y: 800 },
+      instruction: { type: 'static_text', text: 'Call ended' }
+    });
+  }
+
+  // FIX 8: Ensure all nodes have display_position
+  for (let i = 0; i < flow.nodes.length; i++) {
+    if (!flow.nodes[i].display_position) {
+      flow.nodes[i].display_position = { x: 0, y: i * 200 };
+    }
+  }
+
+  return agent;
 }
 
 function extractJson(text: string): string {
