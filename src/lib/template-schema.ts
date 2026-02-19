@@ -1,174 +1,372 @@
-// This defines the exact JSON structure that Retell.ai expects for a conversation-flow agent.
-// Based on the NeuroQ production agent as the gold standard.
+// Retell.AI Agent JSON Schema — based on verified production agents
+// Reference: Retell_AI_JSON_Format_Guide.md
 
 export const RETELL_AGENT_SCHEMA = `
-## RETELL AGENT JSON STRUCTURE — STRICT FORMAT
+## RETELL.AI AGENT JSON — STRICT FORMAT SPECIFICATION
 
-You MUST output a complete, valid JSON object matching this EXACT structure. This JSON is imported directly into Retell.ai. ANY deviation causes import failure.
+You MUST output a complete, valid JSON object matching these EXACT specifications. This JSON is imported directly into Retell.AI. ANY deviation causes import failure.
 
-### CRITICAL STRUCTURAL RULES (MUST FOLLOW):
+---
 
-1. The conversationFlow object MUST have a "start_node_id" key that EXACTLY matches the "id" of the first node in the nodes array.
-2. The first node's "id" MUST start with "start-node-" (e.g. "start-node-001").
-3. All other node IDs use "node-" prefix (e.g. "node-002", "node-003").
-4. Extract node IDs use "extract-" prefix (e.g. "extract-after-greeting").
-5. Function node IDs use "api-" prefix (e.g. "api-before-payment").
-6. End node IDs use "node-end-" prefix (e.g. "node-end-001").
-7. Edge IDs use "edge-" prefix (e.g. "edge-1", "edge-2").
-8. Every "destination_node_id" in an edge MUST exactly match an existing node "id".
-9. The conversationFlow MUST have "start_speaker": "agent" at its top level.
-10. Do NOT include "start_speaker" on individual nodes.
+### TWO AGENT TYPES (never mix them)
 
-### TOP-LEVEL AGENT CONFIG
+Retell.AI has two incompatible agent architectures:
+
+1. **Retell LLM Agent** (\`response_engine.type = "retell-llm"\`)
+   - Single prompt, AI decides the flow
+   - Uses \`retellLlmData\` object, \`conversationFlow\` MUST be \`null\`
+   - Good for: flexible conversations, appointment setting, general support
+
+2. **Conversation Flow Agent** (\`response_engine.type = "conversation-flow"\`)
+   - Node-based state machine, you define every step
+   - Uses \`conversationFlow\` object, \`retellLlmData\` MUST be \`null\`
+   - Good for: sales orders, payment processing, compliance-heavy scripts
+
+**CRITICAL: If one data object is used, the other MUST be \`null\`. Never omit it — set it to \`null\`.**
+
+---
+
+### CHOOSING AGENT TYPE
+
+- If the client documents describe a simple, flexible conversation (appointment setting, lead qualification, general Q&A) → use **Retell LLM Agent**
+- If the client documents describe multi-step workflows with data capture, payment processing, webhook calls, conditional branching → use **Conversation Flow Agent**
+- When in doubt and the script is detailed with specific steps → use **Conversation Flow Agent**
+
+---
+
+### RETELL LLM AGENT — COMPLETE STRUCTURE
+
 \`\`\`json
 {
   "agent_id": "",
   "channel": "voice",
+  "last_modification_timestamp": <13_DIGIT_MS_TIMESTAMP>,
+  "agent_name": "<AGENT_NAME>",
+  "response_engine": {
+    "type": "retell-llm",
+    "llm_id": "<llm_24HEX>",
+    "version": 0
+  },
+  "language": "en-US",
+  "opt_out_sensitive_data_storage": false,
+  "data_storage_setting": "everything",
+  "opt_in_signed_url": false,
+  "end_call_after_silence_ms": 40000,
+  "version": 0,
+  "is_published": false,
+  "version_title": "",
+  "post_call_analysis_model": "gpt-4o-mini",
+  "pii_config": { "mode": "post_call", "categories": [] },
+  "voice_id": "<VOICE_ID>",
+  "voice_model": "eleven_turbo_v2",
+  "voice_temperature": 0.4,
+  "voice_speed": 1,
+  "volume": 1,
+  "enable_backchannel": true,
+  "backchannel_frequency": 0.4,
+  "backchannel_words": ["uh-huh", "mhm", "yeah"],
+  "max_call_duration_ms": 3600000,
+  "interruption_sensitivity": 1,
+  "ambient_sound": "call-center",
+  "ambient_sound_volume": 0.5,
+  "responsiveness": 0.8,
+  "normalize_for_speech": true,
+  "allow_user_dtmf": true,
+  "user_dtmf_options": {},
+  "retellLlmData": {
+    "llm_id": "<MUST_MATCH_response_engine.llm_id>",
+    "version": 0,
+    "model": "gpt-4.1",
+    "model_temperature": 0.44,
+    "tool_call_strict_mode": false,
+    "general_prompt": "<COMPLETE_AGENT_INSTRUCTIONS>",
+    "begin_message": "<OPENING_GREETING>",
+    "states": [],
+    "start_speaker": "agent",
+    "knowledge_base_ids": [],
+    "last_modification_timestamp": <SAME_AS_ROOT_TIMESTAMP>,
+    "is_published": false
+  },
+  "conversationFlow": null,
+  "llmURL": null
+}
+\`\`\`
+
+**Key Rules for Retell LLM:**
+- \`retellLlmData.llm_id\` MUST exactly match \`response_engine.llm_id\`
+- \`retellLlmData.version\` MUST match root \`version\`
+- \`conversationFlow\` MUST be \`null\`
+- \`llmURL\` MUST be \`null\`
+- Generate llm_id as: "llm_" + 24 random hex chars
+
+---
+
+### CONVERSATION FLOW AGENT — COMPLETE STRUCTURE
+
+\`\`\`json
+{
+  "agent_id": "",
+  "channel": "voice",
+  "last_modification_timestamp": <13_DIGIT_MS_TIMESTAMP>,
   "agent_name": "<AGENT_NAME>",
   "response_engine": {
     "type": "conversation-flow",
-    "version": 1,
-    "conversation_flow_id": ""
+    "version": 0,
+    "conversation_flow_id": "<conversation_flow_12HEX>"
   },
-  "webhook_url": "",
-  "language": "<LANGUAGE_CODE>",
+  "language": "en-US",
+  "opt_out_sensitive_data_storage": false,
   "data_storage_setting": "everything",
   "opt_in_signed_url": false,
-  "version": 1,
+  "end_call_after_silence_ms": 62000,
+  "version": 0,
   "is_published": false,
-  "post_call_analysis_model": "gpt-4.1-mini",
-  "pii_config": { "mode": "post_call", "categories": [] },
-  "analysis_successful_prompt": "Evaluate whether the agent had a successful call with the user.",
-  "analysis_summary_prompt": "Write a 1-3 sentence summary of the call based on the call transcript.",
-  "analysis_user_sentiment_prompt": "Evaluate user's sentiment, mood and satisfaction level.",
+  "version_title": "",
+  "post_call_analysis_model": "gpt-4o-mini",
   "voice_id": "<VOICE_ID>",
-  "fallback_voice_ids": [],
-  "voice_temperature": 1.3,
-  "voice_speed": 1,
-  "volume": 1,
+  "enable_backchannel": false,
   "max_call_duration_ms": 3600000,
   "interruption_sensitivity": 1,
-  "boosted_keywords": [],
-  "responsiveness": 0.8,
   "normalize_for_speech": true,
   "stt_mode": "accurate",
-  "vocab_specialization": "general",
   "allow_user_dtmf": true,
   "user_dtmf_options": {},
   "denoising_mode": "noise-and-background-speech-cancellation",
-  "conversationFlow": { ... }
+  "retellLlmData": null,
+  "conversationFlow": {
+    "conversation_flow_id": "<MUST_MATCH_response_engine.conversation_flow_id>",
+    "version": 0,
+    "global_prompt": "<GLOBAL_INSTRUCTIONS_FOR_ALL_NODES>",
+    "nodes": [ ... ],
+    "start_node_id": "<MUST_MATCH_FIRST_NODE_ID>",
+    "start_speaker": "agent",
+    "tools": [],
+    "model_choice": {
+      "type": "cascading",
+      "model": "gpt-4.1",
+      "high_priority": false
+    },
+    "knowledge_base_ids": [],
+    "begin_tag_display_position": { "x": -438.0, "y": 6160.0 },
+    "is_published": false
+  },
+  "llmURL": null
 }
 \`\`\`
 
-### CONVERSATION FLOW STRUCTURE (EXACT FORMAT)
-\`\`\`json
-"conversationFlow": {
-  "conversation_flow_id": "",
-  "version": 1,
-  "global_prompt": "<GLOBAL_SYSTEM_PROMPT>",
-  "start_node_id": "start-node-001",
-  "start_speaker": "agent",
-  "model_choice": { "type": "cascading", "model": "gpt-4o", "high_priority": false },
-  "model_temperature": 0,
-  "tool_call_strict_mode": false,
-  "knowledge_base_ids": [],
-  "kb_config": { "top_k": 3, "filter_score": 0.6 },
-  "is_published": false,
-  "flex_mode": false,
-  "tools": [],
-  "components": [],
-  "nodes": [ ... ]
-}
-\`\`\`
+**Key Rules for Conversation Flow:**
+- \`conversationFlow.conversation_flow_id\` MUST exactly match \`response_engine.conversation_flow_id\`
+- \`conversationFlow.version\` MUST match root \`version\`
+- \`conversationFlow.start_node_id\` MUST exactly match one node's \`id\` in the nodes array
+- \`retellLlmData\` MUST be \`null\`
+- \`llmURL\` MUST be \`null\`
+- Generate conversation_flow_id as: "conversation_flow_" + 12 random hex chars
 
-CRITICAL: "start_node_id" MUST exactly equal the "id" of the first node in the "nodes" array. If start_node_id is "start-node-001" then nodes[0].id MUST be "start-node-001".
+---
 
-### NODE TYPES
+### NODE TYPES (Conversation Flow Only)
 
-#### 1. CONVERSATION NODE (main dialog nodes)
+#### 1. CONVERSATION NODE
 \`\`\`json
 {
+  "id": "node-<13_DIGIT_TIMESTAMP>",
+  "type": "conversation",
+  "name": "STEP N: Description",
   "instruction": {
     "type": "prompt",
-    "text": "<DETAILED_PROMPT>"
+    "text": "<DETAILED_AGENT_INSTRUCTIONS>"
   },
-  "name": "<Node Display Name>",
   "edges": [
     {
-      "destination_node_id": "<target_node_id>",
-      "id": "<edge_id>",
+      "destination_node_id": "<EXISTING_NODE_ID>",
+      "id": "edge-<13_DIGIT_TIMESTAMP>",
       "transition_condition": {
         "type": "prompt",
-        "prompt": "→ <target_node_name> (condition)"
+        "prompt": "<CONDITION_DESCRIPTION>"
       }
     }
   ],
-  "id": "<node_id>",
-  "type": "conversation",
-  "display_position": { "x": 0, "y": 0 }
+  "knowledge_base_ids": [],
+  "display_position": { "x": 0.0, "y": 0.0 }
 }
 \`\`\`
 
-#### 2. EXTRACT_DYNAMIC_VARIABLES NODE
+- \`instruction.type\`: "prompt" (AI interprets) or "static_text" (reads verbatim)
+- The START NODE (matching start_node_id) MUST include \`"start_speaker": "agent"\`
+- Only the start node gets start_speaker — no other nodes
+
+#### 2. EXTRACT DYNAMIC VARIABLES NODE
 \`\`\`json
 {
+  "id": "node-<13_DIGIT_TIMESTAMP>",
+  "type": "extract_dynamic_variables",
+  "name": "Extract - <Context>",
   "variables": [
     {
-      "name": "variable_name",
-      "description": "What to extract",
+      "name": "variableName",
+      "description": "What to extract from conversation",
       "type": "string",
       "choices": []
     }
   ],
-  "name": "Extract - <Context>",
   "edges": [
     {
-      "destination_node_id": "<next_node_id>",
-      "id": "<edge_id>",
+      "destination_node_id": "<NEXT_NODE_ID>",
+      "id": "edge-<TIMESTAMP>",
       "transition_condition": {
         "type": "prompt",
         "prompt": "Capture variables. Do not wait"
       }
     }
   ],
-  "id": "<extract_id>",
-  "type": "extract_dynamic_variables",
-  "display_position": { "x": 0, "y": 0 }
+  "finetune_transition_examples": [],
+  "display_position": { "x": 0.0, "y": 0.0 }
 }
 \`\`\`
 
-#### 3. END NODE
+- Variable types: "string", "number", "boolean", "enum"
+- Use camelCase for variable names
+- Edge prompt is always "Capture variables. Do not wait"
+
+#### 3. FUNCTION / WEBHOOK NODE
 \`\`\`json
 {
-  "name": "End Call",
-  "id": "<node_id>",
-  "type": "end",
-  "display_position": { "x": 0, "y": 0 },
-  "instruction": { "type": "static_text", "text": "Call ended" }
+  "id": "node-<13_DIGIT_TIMESTAMP>",
+  "type": "function",
+  "name": "API Call Description",
+  "tool_id": "<MUST_MATCH_A_TOOL_IN_tools_ARRAY>",
+  "tool_type": "local",
+  "speak_during_execution": false,
+  "wait_for_result": true,
+  "edges": [
+    {
+      "destination_node_id": "<SUCCESS_NODE>",
+      "id": "edge-<TIMESTAMP>",
+      "transition_condition": {
+        "type": "equation",
+        "equations": [{ "left": "{{statusCode}}", "operator": "==", "right": "200" }],
+        "operator": "||"
+      }
+    },
+    {
+      "destination_node_id": "<FAILURE_NODE>",
+      "id": "edge-<TIMESTAMP>",
+      "transition_condition": {
+        "type": "equation",
+        "equations": [{ "left": "{{statusCode}}", "operator": "!=", "right": "200" }],
+        "operator": "||"
+      }
+    }
+  ],
+  "display_position": { "x": 0.0, "y": 0.0 }
 }
 \`\`\`
 
-### VALIDATION CHECKLIST (verify before output):
-1. ✅ conversationFlow.start_node_id equals nodes[0].id
-2. ✅ nodes[0].id starts with "start-node-"
-3. ✅ Every edge destination_node_id matches an existing node id
-4. ✅ No duplicate node ids
-5. ✅ At least one "end" type node exists
-6. ✅ JSON is valid (no trailing commas, proper quotes)
+- MUST have both success AND failure edges
+- tool_id MUST match a tool in conversationFlow.tools array
 
-### CONVERSATION FLOW PATTERNS:
-- Greeting → Discovery → Education → Offer → Objection Handling → Close
-- Payment: Address → Billing → Card → Confirmation
-- Each offer should have objection/downsell paths
-- Always include end nodes for graceful exits
-- Use extract_dynamic_variables between conversation nodes and function nodes
+#### 4. END NODE — NO EDGES
+\`\`\`json
+{
+  "id": "node-<13_DIGIT_TIMESTAMP>",
+  "type": "end",
+  "name": "End Call",
+  "instruction": { "type": "prompt", "text": "Politely end the call" },
+  "global_node_setting": {},
+  "display_position": { "x": 0.0, "y": 0.0 }
+}
+\`\`\`
 
-### GLOBAL PROMPT GUIDELINES:
-The global_prompt sets overall behavior. Include:
-- Role definition
-- Target audience
-- Compliance rules (one question at a time, wait for responses)
-- Pricing and offer details
-- State tracking requirements
-- Forbidden phrases and behaviors
+- End nodes MUST NOT have an "edges" field. Do not include edges on end nodes.
+
+#### 5. TRANSFER CALL NODE — SINGULAR "edge" (not "edges")
+\`\`\`json
+{
+  "id": "node-<13_DIGIT_TIMESTAMP>",
+  "type": "transfer_call",
+  "name": "Transfer Call",
+  "transfer_option": { "type": "cold_transfer", "show_transferee_as_caller": true },
+  "transfer_destination": { "type": "predefined", "number": "+1XXXXXXXXXX" },
+  "custom_sip_headers": {},
+  "instruction": { "type": "prompt", "text": "Transferring your call now." },
+  "edge": {
+    "id": "edge-<TIMESTAMP>",
+    "transition_condition": { "type": "prompt", "prompt": "Transfer failed" }
+  },
+  "display_position": { "x": 0.0, "y": 0.0 }
+}
+\`\`\`
+
+- Transfer nodes use \`edge\` (singular OBJECT), NOT \`edges\` (array)
+
+---
+
+### TOOL / WEBHOOK DEFINITIONS (in conversationFlow.tools array)
+
+\`\`\`json
+{
+  "tool_id": "tool-<13_DIGIT_TIMESTAMP>",
+  "name": "API Call Name",
+  "type": "custom",
+  "method": "POST",
+  "url": "https://api.example.com/endpoint",
+  "parameter_type": "json",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "data": { "type": "string", "description": "{{variableName}}" }
+    }
+  },
+  "response_variables": { "statusCode": "statusCode" },
+  "headers": {},
+  "query_params": {},
+  "args_at_root": false,
+  "timeout_ms": 120000,
+  "description": "What this API call does"
+}
+\`\`\`
+
+---
+
+### ID GENERATION RULES
+
+| Type | Format | Example |
+|---|---|---|
+| Node ID | node-{13-digit-timestamp} | node-1756142465589 |
+| Start Node | start-node-{13-digit-timestamp} | start-node-1752813556671 |
+| Edge ID | edge-{13-digit-timestamp} | edge-1756142465590 |
+| Tool ID | tool-{13-digit-timestamp} | tool-1754480311830 |
+| LLM ID | llm_{24-hex-chars} | llm_c3133d817c37ed8be2b42fc23480 |
+| Flow ID | conversation_flow_{12-hex-chars} | conversation_flow_8f4148b339b7 |
+
+Use incrementing timestamps to ensure uniqueness. Every ID in the entire JSON must be unique.
+
+---
+
+### VARIABLE INTERPOLATION
+
+Use \`{{variableName}}\` syntax in node instructions, edge conditions, tool parameters, and global_prompt.
+
+System variables: \`{{user_number}}\`, \`{{current_date}}\`, \`{{current_time}}\`
+
+---
+
+### PRE-OUTPUT VALIDATION CHECKLIST
+
+1. agent_id is "" (empty string)
+2. version is 0
+3. is_published is false (at ALL levels — root, data object)
+4. response_engine.version matches root version (0)
+5. If retell-llm: retellLlmData is object AND conversationFlow is null
+6. If conversation-flow: conversationFlow is object AND retellLlmData is null
+7. llmURL is null
+8. For Retell LLM: retellLlmData.llm_id matches response_engine.llm_id
+9. For Conversation Flow: conversationFlow.conversation_flow_id matches response_engine.conversation_flow_id
+10. start_node_id matches an actual node id in the nodes array
+11. Start node has start_speaker: "agent"
+12. All edge destination_node_ids point to existing node ids
+13. End nodes have NO edges field
+14. Transfer nodes use edge (singular object), not edges (array)
+15. All node/edge/tool IDs are unique
+16. Valid JSON — no trailing commas, no comments, straight quotes only
 `;

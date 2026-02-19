@@ -180,25 +180,152 @@ async function generateWithOpenAI(apiKey: string, systemPrompt: string, userProm
   return extractJson(text);
 }
 
+function generateHexId(length: number): string {
+  const chars = '0123456789abcdef';
+  let result = '';
+  for (let i = 0; i < length; i++) {
+    result += chars[Math.floor(Math.random() * 16)];
+  }
+  return result;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function validateAndRepairRetellJson(agent: any): any {
+  const now = Date.now();
+
+  // Determine agent type
+  const engineType = agent.response_engine?.type;
+  const isRetellLlm = engineType === 'retell-llm';
+  const isConversationFlow = engineType === 'conversation-flow' || agent.conversationFlow;
+
+  // === COMMON TOP-LEVEL FIELDS ===
+  if (agent.agent_id === undefined) agent.agent_id = '';
+  if (!agent.channel) agent.channel = 'voice';
+  if (!agent.last_modification_timestamp) agent.last_modification_timestamp = now;
+  if (agent.version === undefined) agent.version = 0;
+  agent.is_published = false;
+  if (!agent.version_title && agent.version_title !== '') agent.version_title = '';
+  if (!agent.language) agent.language = 'en-US';
+  if (agent.opt_out_sensitive_data_storage === undefined) agent.opt_out_sensitive_data_storage = false;
+  if (!agent.data_storage_setting) agent.data_storage_setting = 'everything';
+  if (agent.opt_in_signed_url === undefined) agent.opt_in_signed_url = false;
+  if (!agent.post_call_analysis_model) agent.post_call_analysis_model = 'gpt-4o-mini';
+  if (!agent.voice_speed) agent.voice_speed = 1;
+  if (!agent.volume) agent.volume = 1;
+  if (!agent.max_call_duration_ms) agent.max_call_duration_ms = 3600000;
+  if (agent.interruption_sensitivity === undefined) agent.interruption_sensitivity = 1;
+  if (agent.normalize_for_speech === undefined) agent.normalize_for_speech = true;
+  if (agent.allow_user_dtmf === undefined) agent.allow_user_dtmf = true;
+  if (!agent.user_dtmf_options) agent.user_dtmf_options = {};
+
+  // CRITICAL: llmURL must always be null
+  agent.llmURL = null;
+
+  // === RETELL LLM AGENT ===
+  if (isRetellLlm) {
+    // Generate LLM ID if missing
+    const llmId = agent.response_engine?.llm_id || `llm_${generateHexId(24)}`;
+
+    // Ensure response_engine
+    agent.response_engine = {
+      type: 'retell-llm',
+      llm_id: llmId,
+      version: agent.version
+    };
+
+    // CRITICAL: conversationFlow must be null for retell-llm
+    agent.conversationFlow = null;
+
+    // Ensure retellLlmData exists
+    if (!agent.retellLlmData || typeof agent.retellLlmData !== 'object') {
+      agent.retellLlmData = {};
+    }
+    const llm = agent.retellLlmData;
+
+    // Sync IDs and versions
+    llm.llm_id = llmId;
+    llm.version = agent.version;
+    llm.is_published = false;
+    if (!llm.last_modification_timestamp) llm.last_modification_timestamp = now;
+
+    // Defaults
+    if (!llm.model) llm.model = 'gpt-4.1';
+    if (llm.model_temperature === undefined) llm.model_temperature = 0.44;
+    if (llm.tool_call_strict_mode === undefined) llm.tool_call_strict_mode = false;
+    if (!llm.general_prompt) llm.general_prompt = '';
+    if (!llm.begin_message) llm.begin_message = '';
+    if (!Array.isArray(llm.states)) llm.states = [];
+    llm.start_speaker = 'agent';
+    if (!Array.isArray(llm.knowledge_base_ids)) llm.knowledge_base_ids = [];
+
+    // Voice defaults for retell-llm
+    if (!agent.voice_temperature) agent.voice_temperature = 0.4;
+    if (!agent.voice_model) agent.voice_model = 'eleven_turbo_v2';
+    if (agent.enable_backchannel === undefined) agent.enable_backchannel = true;
+    if (!agent.backchannel_frequency) agent.backchannel_frequency = 0.4;
+    if (!Array.isArray(agent.backchannel_words)) agent.backchannel_words = ['uh-huh', 'mhm', 'yeah'];
+    if (!agent.responsiveness) agent.responsiveness = 0.8;
+    if (!agent.end_call_after_silence_ms) agent.end_call_after_silence_ms = 40000;
+
+    return agent;
+  }
+
+  // === CONVERSATION FLOW AGENT ===
+
+  // CRITICAL: retellLlmData must be null for conversation-flow
+  agent.retellLlmData = null;
+
+  // Generate flow ID if missing
+  const flowId = agent.response_engine?.conversation_flow_id ||
+    agent.conversationFlow?.conversation_flow_id ||
+    `conversation_flow_${generateHexId(12)}`;
+
+  // Ensure response_engine
+  agent.response_engine = {
+    type: 'conversation-flow',
+    version: agent.version,
+    conversation_flow_id: flowId
+  };
+
   // Ensure conversationFlow exists
-  if (!agent.conversationFlow) {
+  if (!agent.conversationFlow || typeof agent.conversationFlow !== 'object') {
     throw new Error('Generated JSON is missing conversationFlow object');
   }
 
   const flow = agent.conversationFlow;
+
+  // Sync IDs and versions
+  flow.conversation_flow_id = flowId;
+  flow.version = agent.version;
+  flow.is_published = false;
 
   // Ensure nodes array exists and is non-empty
   if (!Array.isArray(flow.nodes) || flow.nodes.length === 0) {
     throw new Error('Generated JSON has no nodes in conversationFlow');
   }
 
-  // CRITICAL FIX 1: Ensure first node ID starts with "start-node-"
+  // Flow-level fields
+  flow.start_speaker = 'agent';
+  if (!flow.model_choice) {
+    flow.model_choice = { type: 'cascading', model: 'gpt-4.1', high_priority: false };
+  }
+  if (!Array.isArray(flow.tools)) flow.tools = [];
+  if (!Array.isArray(flow.knowledge_base_ids)) flow.knowledge_base_ids = [];
+  if (!flow.begin_tag_display_position) {
+    flow.begin_tag_display_position = { x: -438.0, y: 6160.0 };
+  }
+
+  // Voice defaults for conversation-flow
+  if (agent.enable_backchannel === undefined) agent.enable_backchannel = false;
+  if (!agent.stt_mode) agent.stt_mode = 'accurate';
+  if (!agent.denoising_mode) agent.denoising_mode = 'noise-and-background-speech-cancellation';
+  if (!agent.end_call_after_silence_ms) agent.end_call_after_silence_ms = 62000;
+
+  // CRITICAL FIX: Ensure start node ID format and matching
   const firstNode = flow.nodes[0];
   if (!firstNode.id || !firstNode.id.startsWith('start-node-')) {
     const oldId = firstNode.id;
-    firstNode.id = `start-node-${Date.now()}`;
+    firstNode.id = `start-node-${now}`;
     // Update any edges pointing to the old ID
     for (const node of flow.nodes) {
       if (node.edges) {
@@ -208,90 +335,73 @@ function validateAndRepairRetellJson(agent: any): any {
           }
         }
       }
+      // Also check singular edge on transfer nodes
+      if (node.edge && node.edge.destination_node_id === oldId) {
+        node.edge.destination_node_id = firstNode.id;
+      }
     }
   }
 
-  // CRITICAL FIX 2: Ensure start_node_id matches first node's ID
+  // CRITICAL: start_node_id must match first node
   flow.start_node_id = firstNode.id;
 
-  // CRITICAL FIX 3: Ensure start_speaker is at flow level, not on nodes
-  flow.start_speaker = 'agent';
-  for (const node of flow.nodes) {
-    delete node.start_speaker;
+  // Ensure start node has start_speaker
+  firstNode.start_speaker = 'agent';
+
+  // Remove start_speaker from all OTHER nodes
+  for (let i = 1; i < flow.nodes.length; i++) {
+    delete flow.nodes[i].start_speaker;
   }
 
-  // FIX 4: Ensure required conversationFlow fields exist
-  if (!flow.conversation_flow_id && flow.conversation_flow_id !== '') {
-    flow.conversation_flow_id = '';
-  }
-  if (flow.version === undefined) flow.version = 1;
-  if (!flow.model_choice) {
-    flow.model_choice = { type: 'cascading', model: 'gpt-4o', high_priority: false };
-  }
-  if (flow.model_temperature === undefined) flow.model_temperature = 0;
-  if (flow.tool_call_strict_mode === undefined) flow.tool_call_strict_mode = false;
-  if (!Array.isArray(flow.knowledge_base_ids)) flow.knowledge_base_ids = [];
-  if (!flow.kb_config) flow.kb_config = { top_k: 3, filter_score: 0.6 };
-  if (flow.is_published === undefined) flow.is_published = false;
-  if (flow.flex_mode === undefined) flow.flex_mode = false;
-  if (!Array.isArray(flow.tools)) flow.tools = [];
-  if (!Array.isArray(flow.components)) flow.components = [];
-
-  // FIX 5: Ensure required top-level agent fields exist
-  if (!agent.agent_id && agent.agent_id !== '') agent.agent_id = '';
-  if (!agent.channel) agent.channel = 'voice';
-  if (!agent.response_engine) {
-    agent.response_engine = {
-      type: 'conversation-flow',
-      version: 1,
-      conversation_flow_id: ''
-    };
-  }
-  if (agent.version === undefined) agent.version = 1;
-  if (agent.is_published === undefined) agent.is_published = false;
-  if (!agent.voice_temperature) agent.voice_temperature = 1.3;
-  if (!agent.voice_speed) agent.voice_speed = 1;
-  if (!agent.volume) agent.volume = 1;
-  if (!agent.max_call_duration_ms) agent.max_call_duration_ms = 3600000;
-  if (agent.interruption_sensitivity === undefined) agent.interruption_sensitivity = 1;
-  if (!agent.responsiveness) agent.responsiveness = 0.8;
-  if (agent.normalize_for_speech === undefined) agent.normalize_for_speech = true;
-  if (!agent.stt_mode) agent.stt_mode = 'accurate';
-  if (!agent.data_storage_setting) agent.data_storage_setting = 'everything';
-
-  // FIX 6: Validate all edge destination_node_ids reference existing nodes
-  const nodeIds = new Set(flow.nodes.map((n: { id: string }) => n.id));
-  for (const node of flow.nodes) {
-    if (node.edges) {
-      for (const edge of node.edges) {
-        if (edge.destination_node_id && !nodeIds.has(edge.destination_node_id)) {
-          console.warn(`Edge ${edge.id} points to non-existent node ${edge.destination_node_id} — removing edge`);
-          edge._invalid = true;
-        }
-      }
-      // Remove invalid edges
-      node.edges = node.edges.filter((e: { _invalid?: boolean }) => !e._invalid);
-    }
-  }
-
-  // FIX 7: Ensure at least one end node exists
-  const hasEndNode = flow.nodes.some((n: { type: string }) => n.type === 'end');
-  if (!hasEndNode) {
-    const endNodeId = `node-end-${Date.now()}`;
-    flow.nodes.push({
-      name: 'End Call',
-      id: endNodeId,
-      type: 'end',
-      display_position: { x: 0, y: 800 },
-      instruction: { type: 'static_text', text: 'Call ended' }
-    });
-  }
-
-  // FIX 8: Ensure all nodes have display_position
+  // Ensure all nodes have display_position
   for (let i = 0; i < flow.nodes.length; i++) {
     if (!flow.nodes[i].display_position) {
-      flow.nodes[i].display_position = { x: 0, y: i * 200 };
+      flow.nodes[i].display_position = { x: i * 300, y: 6160.0 };
     }
+  }
+
+  // End nodes must NOT have edges
+  for (const node of flow.nodes) {
+    if (node.type === 'end') {
+      delete node.edges;
+    }
+  }
+
+  // Transfer nodes: convert edges array to singular edge if needed
+  for (const node of flow.nodes) {
+    if (node.type === 'transfer_call' && Array.isArray(node.edges) && !node.edge) {
+      if (node.edges.length > 0) {
+        node.edge = node.edges[0];
+      }
+      delete node.edges;
+    }
+  }
+
+  // Validate all edge destination_node_ids reference existing nodes
+  const nodeIds = new Set(flow.nodes.map((n: { id: string }) => n.id));
+  for (const node of flow.nodes) {
+    if (Array.isArray(node.edges)) {
+      node.edges = node.edges.filter((edge: { destination_node_id: string; id: string }) => {
+        if (edge.destination_node_id && !nodeIds.has(edge.destination_node_id)) {
+          console.warn(`Edge ${edge.id} points to non-existent node ${edge.destination_node_id} — removing`);
+          return false;
+        }
+        return true;
+      });
+    }
+  }
+
+  // Ensure at least one end node exists
+  const hasEndNode = flow.nodes.some((n: { type: string }) => n.type === 'end');
+  if (!hasEndNode) {
+    flow.nodes.push({
+      name: 'End Call',
+      id: `node-${now + 999}`,
+      type: 'end',
+      instruction: { type: 'prompt', text: 'Politely end the call' },
+      global_node_setting: {},
+      display_position: { x: 0, y: 8000.0 }
+    });
   }
 
   return agent;
